@@ -38,6 +38,9 @@ generate-keypair() {
   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$PWD/server/private.pem"
   chmod 600 "$PWD/server/private.pem"
   echo "RSA_SIGNING_KEY=$PWD/server/private.pem"
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$PWD/server/signing.pem"
+  chmod 600 "$PWD/server/signing.pem"
+  echo "ECDSA_SIGNING_KEY=$PWD/server/signing.pem"
 }
 
 generate-sub() {

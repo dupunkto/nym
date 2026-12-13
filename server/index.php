@@ -20,6 +20,7 @@ $ttl = (int) (getenv('SESSION_TTL') ?: 7 * 24 * 3600);
 
 $hmac_signing_key = getenv('HMAC_SIGNING_KEY');
 $rsa_signing_key = getenv('RSA_SIGNING_KEY') ?: __DIR__ . '/private.pem';
+$ecdsa_signing_key = getenv('ECDSA_SIGNING_KEY') ?: __DIR__ . '/signing.pem';
 $token_endpoint = getenv('TOKEN_ENDPOINT') ?: 'https://tokens.indieauth.com/token';
 
 $user_store = getenv('USERS') ?: __DIR__ . '/users.json';
@@ -47,33 +48,6 @@ if(!$issuer) {
 if(!$hmac_signing_key) {
   http_response_code(500);
   die("HMAC_SIGNING_KEY environment variable is not set.");
-}
-
-if(!$rsa_signing_key) {
-  http_response_code(500);
-  die("RSA_SIGNING_KEY environment variable is not set.");
-}
-
-if(!is_file($rsa_signing_key) || !is_readable($rsa_signing_key)) {
-  http_response_code(500);
-  die("RSA_SIGNING_KEY cannot be found or is unreadable.");
-}
-
-$rsa_private_key = openssl_pkey_get_private(file_get_contents($rsa_signing_key));
-
-if(!$rsa_private_key) {
-  http_response_code(500);
-  die("RSA_SIGNING_KEY is not a valid private key.");
-}
-
-$details = openssl_pkey_get_details($rsa_private_key);
-
-if(!$details
-  || $details['type'] != OPENSSL_KEYTYPE_RSA
-  || $details['bits'] < 2048
-  || !isset($details['rsa']['n'], $details['rsa']['e'])) {
-  http_response_code(500);
-  die("RSA_SIGNING_KEY must be an RSA private key of at least 2048 bits.");
 }
 
 if(!file_exists($user_store) || !is_readable($user_store)) {
@@ -195,7 +169,7 @@ foreach($registry as $entry) {
     ? ['id', 'type', 'secret', 'redirect_uris', 'scopes']
     : ['id', 'type', 'redirect_uris', 'scopes'];
 
-  foreach(['trusted_ips', 'allowed_users'] as $optional) {
+  foreach(['trusted_ips', 'allowed_users', 'id_token_signed_response_alg'] as $optional) {
     if(array_key_exists($optional, $entry)) $keys[] = $optional;
   }
 
@@ -284,20 +258,97 @@ foreach($registry as $entry) {
     $entry['allowed_users'][$i] = $user['sub'];
   }
 
+  $entry['id_token_signed_response_alg'] ??= 'ES256';
+
+  if(!in_array($entry['id_token_signed_response_alg'], ['ES256', 'RS256'], true)) {
+    http_response_code(500);
+    die("Client '$id' has an unsupported id_token_signed_response_alg.");
+  }
+
   $clients[$id] = $entry;
 }
 
-$rsa_jwk = [
-  'kty' => 'RSA',
-  'n' => base64_url_encode($details['rsa']['n']),
-  'e' => base64_url_encode($details['rsa']['e']),
+$jwt_keys = [];
+$rsa_client = array_search('RS256', array_column($clients, 'id_token_signed_response_alg', 'id'), true);
+
+if($rsa_client !== false) {
+  if(!is_file($rsa_signing_key) || !is_readable($rsa_signing_key)) {
+    http_response_code(500);
+    die("Client '$rsa_client' requires RS256, but RSA_SIGNING_KEY cannot be found or is unreadable.");
+  }
+
+  $rsa_private_key = openssl_pkey_get_private(file_get_contents($rsa_signing_key));
+
+  if(!$rsa_private_key) {
+    http_response_code(500);
+    die("RSA_SIGNING_KEY is not a valid private key.");
+  }
+
+  $rsa_details = openssl_pkey_get_details($rsa_private_key);
+
+  if(!$rsa_details
+    || $rsa_details['type'] != OPENSSL_KEYTYPE_RSA
+    || $rsa_details['bits'] < 2048
+    || !isset($rsa_details['rsa']['n'], $rsa_details['rsa']['e'])) {
+    http_response_code(500);
+    die("RSA_SIGNING_KEY must be an RSA private key of at least 2048 bits.");
+  }
+
+  $rsa_jwk = [
+    'kty' => 'RSA',
+    'n' => base64_url_encode($rsa_details['rsa']['n']),
+    'e' => base64_url_encode($rsa_details['rsa']['e']),
+  ];
+
+  $thumbprint = json_encode(['e' => $rsa_jwk['e'], 'kty' => 'RSA', 'n' => $rsa_jwk['n']], flags: JSON_UNESCAPED_SLASHES);
+  $rsa_jwk['kid'] = base64_url_encode(hash('sha256', $thumbprint, true));
+  $rsa_jwk['use'] = 'sig';
+  $rsa_jwk['alg'] = 'RS256';
+
+  $jwt_keys['RS256'] = ['key' => $rsa_private_key, 'jwk' => $rsa_jwk];
+}
+
+if(!$ecdsa_signing_key) {
+  http_response_code(500);
+  die("ECDSA_SIGNING_KEY environment variable is not set.");
+}
+
+if(!is_file($ecdsa_signing_key) || !is_readable($ecdsa_signing_key)) {
+  http_response_code(500);
+  die("ECDSA_SIGNING_KEY cannot be found or is unreadable.");
+}
+
+$ec_private_key = openssl_pkey_get_private(file_get_contents($ecdsa_signing_key));
+
+if(!$ec_private_key) {
+  http_response_code(500);
+  die("ECDSA_SIGNING_KEY is not a valid private key.");
+}
+
+$ec_details = openssl_pkey_get_details($ec_private_key);
+
+if(!$ec_details
+  || $ec_details['type'] != OPENSSL_KEYTYPE_EC
+  || @$ec_details['ec']['curve_name'] != 'prime256v1'
+  || !isset($ec_details['ec']['x'], $ec_details['ec']['y'])) {
+  http_response_code(500);
+  die("ECDSA_SIGNING_KEY must be a P-256 EC private key.");
+}
+
+$ec_jwk = [
+  'kty' => 'EC',
+  'crv' => 'P-256',
+  'x' => base64_url_encode(str_pad($ec_details['ec']['x'], 32, pad_string: "\0", pad_type: STR_PAD_LEFT)),
+  'y' => base64_url_encode(str_pad($ec_details['ec']['y'], 32, pad_string: "\0", pad_type: STR_PAD_LEFT)),
 ];
 
-$thumbprint = json_encode(['e' => $rsa_jwk['e'], 'kty' => 'RSA', 'n' => $rsa_jwk['n']], flags: JSON_UNESCAPED_SLASHES);
-$rsa_jwk['kid'] = base64_url_encode(hash('sha256', $thumbprint, true));
-$rsa_jwk['use'] = 'sig';
-$rsa_jwk['alg'] = 'RS256';
-$rsa_public_key = $details['key'];
+$thumbprint = json_encode(['crv' => 'P-256', 'kty' => 'EC', 'x' => $ec_jwk['x'], 'y' => $ec_jwk['y']], flags: JSON_UNESCAPED_SLASHES);
+$ec_jwk['kid'] = base64_url_encode(hash('sha256', $thumbprint, true));
+$ec_jwk['use'] = 'sig';
+$ec_jwk['alg'] = 'ES256';
+$ec_public_key = $ec_details['key'];
+
+$jwt_keys['ES256'] = ['key' => $ec_private_key, 'jwk' => $ec_jwk];
 
 reconcile_state();
 

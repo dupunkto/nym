@@ -54,20 +54,55 @@ function profile_claims($user, $scope) {
   return $claims;
 }
 
-function sign_jwt($claims) {
-  global $rsa_private_key, $rsa_jwk;
+// JWS carries ECDSA signatures as fixed-width r || s (RFC 7518 section 3.4),
+// whereas OpenSSL speaks DER: SEQUENCE { INTEGER r, INTEGER s }.
+function ecdsa_der_to_raw($der) {
+  if(strlen($der) < 2 || $der[0] != "\x30" || ord($der[1]) != strlen($der) - 2) return false;
+
+  $raw = '';
+  $offset = 2;
+
+  while($offset + 1 < strlen($der)) {
+    if($der[$offset] != "\x02") return false;
+    $length = ord($der[$offset + 1]);
+    $integer = ltrim(substr($der, $offset + 2, length: $length), characters: "\0");
+    if(strlen($integer) > 32) return false;
+    $raw .= str_pad($integer, 32, pad_string: "\0", pad_type: STR_PAD_LEFT);
+    $offset += 2 + $length;
+  }
+
+  return strlen($raw) == 64 && $offset == strlen($der) ? $raw : false;
+}
+
+function ecdsa_raw_to_der($raw) {
+  if(strlen($raw) != 64) return false;
+
+  $body = implode(array_map(function($half) {
+    $integer = ltrim($half, characters: "\0");
+    if($integer == '' || ord($integer[0]) & 0x80) $integer = "\0" . $integer;
+    return "\x02" . chr(strlen($integer)) . $integer;
+  }, str_split($raw, length: 32)));
+
+  return "\x30" . chr(strlen($body)) . $body;
+}
+
+function sign_jwt($claims, $alg = 'ES256') {
+  global $jwt_keys;
+
+  ['key' => $key, 'jwk' => $jwk] = $jwt_keys[$alg];
 
   $header = [
-    'alg' => 'RS256',
+    'alg' => $alg,
     'typ' => 'JWT',
-    'kid' => $rsa_jwk['kid'],
+    'kid' => $jwk['kid'],
   ];
   $encoded_header = base64_url_encode(json_encode($header, flags: JSON_UNESCAPED_SLASHES));
   $encoded_claims = base64_url_encode(json_encode($claims, flags: JSON_UNESCAPED_SLASHES));
   $body = "$encoded_header.$encoded_claims";
   $signature = '';
 
-  if(!openssl_sign($body, $signature, $rsa_private_key, OPENSSL_ALGO_SHA256)) {
+  if(!openssl_sign($body, $signature, $key, OPENSSL_ALGO_SHA256)
+    || $alg == 'ES256' && !($signature = ecdsa_der_to_raw($signature))) {
     json_error(500, 'server_error', "Token signing failed.");
   }
 
@@ -86,7 +121,7 @@ if($request_path == '/.well-known/openid-configuration') {
     'response_modes_supported' => ['query'],
     'grant_types_supported' => ['authorization_code'],
     'subject_types_supported' => ['public'],
-    'id_token_signing_alg_values_supported' => ['RS256'],
+    'id_token_signing_alg_values_supported' => array_keys($jwt_keys),
     'scopes_supported' => $connect_scopes,
     'claims_supported' => ['sub', 'name', 'picture', 'preferred_username', 'email', 'email_verified'],
     'prompt_values_supported' => ['none', 'login', 'consent', 'select_account'],
@@ -98,7 +133,7 @@ if($request_path == '/.well-known/openid-configuration') {
 
 if($request_path == '/jwks') {
   header('Content-Type: application/json');
-  echo json_encode(['keys' => [$rsa_jwk]], flags: JSON_UNESCAPED_SLASHES);
+  echo json_encode(['keys' => array_column($jwt_keys, 'jwk')], flags: JSON_UNESCAPED_SLASHES);
   exit;
 }
 
@@ -122,14 +157,14 @@ if($request_path == '/meta') {
 
     if($signature === false || !is_array($header) || !is_array($claims)) {
       $rejection = "malformed JWT";
-    } elseif(@$header['alg'] != 'RS256' ||
+    } elseif(@$header['alg'] != 'ES256' ||
       @$header['typ'] != 'JWT' ||
-      @$header['kid'] != $rsa_jwk['kid']) {
+      @$header['kid'] != $ec_jwk['kid']) {
       $rejection = "unsupported JWT header";
-    } elseif(openssl_verify(
+    } elseif(strlen($signature) != 64 || openssl_verify(
       $parts[0] . '.' . $parts[1],
-      $signature,
-      $rsa_public_key,
+      ecdsa_raw_to_der($signature),
+      $ec_public_key,
       OPENSSL_ALGO_SHA256
     ) != 1) {
       $rejection = "invalid JWT signature";
@@ -319,7 +354,7 @@ if($request_path == '/token') {
     'access_token' => sign_jwt($access_claims),
     'token_type' => 'Bearer',
     'expires_in' => 3600,
-    'id_token' => sign_jwt($id_claims),
+    'id_token' => sign_jwt($id_claims, alg: $client['id_token_signed_response_alg']),
     'scope' => $entry['scope'],
   ];
 
