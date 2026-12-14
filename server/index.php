@@ -19,8 +19,8 @@ $issuer = rtrim((string) getenv('ISSUER'), '/');
 $ttl = (int) (getenv('SESSION_TTL') ?: 7 * 24 * 3600);
 
 $hmac_signing_key = getenv('HMAC_SIGNING_KEY');
-$rsa_signing_key = getenv('RSA_SIGNING_KEY') ?: __DIR__ . '/private.pem';
-$ecdsa_signing_key = getenv('ECDSA_SIGNING_KEY') ?: __DIR__ . '/signing.pem';
+$rsa_signing_key = getenv('RSA_SIGNING_KEY') ?: __DIR__ . '/rsa.pem';
+$ecdsa_signing_key = getenv('ECDSA_SIGNING_KEY') ?: __DIR__ . '/ecdsa.pem';
 $token_endpoint = getenv('TOKEN_ENDPOINT') ?: 'https://tokens.indieauth.com/token';
 
 $user_store = getenv('USERS') ?: __DIR__ . '/users.json';
@@ -258,7 +258,7 @@ foreach($registry as $entry) {
     $entry['allowed_users'][$i] = $user['sub'];
   }
 
-  $entry['id_token_signed_response_alg'] ??= 'ES256';
+  $entry['id_token_signed_response_alg'] ??= 'RS256';
 
   if(!in_array($entry['id_token_signed_response_alg'], ['ES256', 'RS256'], true)) {
     http_response_code(500);

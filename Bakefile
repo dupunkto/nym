@@ -35,12 +35,12 @@ generate-secret() {
 
 generate-keypair() {
   php -r 'echo "HMAC_SIGNING_KEY=" . bin2hex(random_bytes(32)) . "\n";'
-  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$PWD/server/private.pem"
-  chmod 600 "$PWD/server/private.pem"
-  echo "RSA_SIGNING_KEY=$PWD/server/private.pem"
-  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$PWD/server/signing.pem"
-  chmod 600 "$PWD/server/signing.pem"
-  echo "ECDSA_SIGNING_KEY=$PWD/server/signing.pem"
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$PWD/server/rsa.pem"
+  chmod 600 "$PWD/server/rsa.pem"
+  echo "RSA_SIGNING_KEY=$PWD/server/rsa.pem"
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$PWD/server/ecdsa.pem"
+  chmod 600 "$PWD/server/ecdsa.pem"
+  echo "ECDSA_SIGNING_KEY=$PWD/server/ecdsa.pem"
 }
 
 generate-sub() {

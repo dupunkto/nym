@@ -3,6 +3,7 @@
     "id": "tailscale",
     "type": "confidential",
     "secret": "$2y$12$CiwQJIZF2mT1ZYGC2Ye4yus01HjM..QzNfOnXYDHlV5Ysp/93.EpW",
+    "id_token_signed_response_alg": "ES256",
     "redirect_uris": [
       "https://login.tailscale.com/a/oauth_response"
     ],
