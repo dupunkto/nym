@@ -8,7 +8,7 @@ defmodule Nym.MixProject do
     [
       name: "Nym",
       app: :nym,
-      version: "0.0.1-rc2",
+      version: "0.0.1-rc3",
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
