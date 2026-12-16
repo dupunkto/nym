@@ -43,7 +43,7 @@ defmodule Nym.MixProject do
     [
       {:phoenix, "~> 1.7"},
       {:phoenix_live_view, "~> 1.0"},
-      {:req, "~> 0.5.10"},
+      {:req, "~> 0.7"},
 
       # For documentation :)
       {:ex_doc, "~> 0.34", only: :dev, runtime: false}
