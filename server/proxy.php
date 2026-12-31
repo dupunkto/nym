@@ -41,6 +41,11 @@ if($proxy_allowed) {
   }
 }
 
+$proxy_allowed_users = array_filter(
+  array_map('trim', explode(',', @$_SERVER['HTTP_X_NYM_ALLOW'] ?: '')),
+  fn($user) => $user != ''
+);
+
 if(!$proxy_public_host) {
   http_response_code(500);
   echo "Missing X-Forwarded-Host header.";
@@ -176,7 +181,7 @@ function proxy_forward($target, $user) {
            // Strip our own trust headers so a client can't spoof identity.
            'x-forwarded-to', 'x-forwarded-path',
            'x-forwarded-user', 'x-forwarded-userid',
-           'x-nym-user', 'x-nym-userid'];
+           'x-nym-user', 'x-nym-userid', 'x-nym-allow'];
 
   $headers = [];
   foreach(getallheaders() as $name => $value) {
@@ -303,6 +308,12 @@ if(isset($_GET['code'], $_GET['state'], $_GET['iss'])) {
 // If this is a regular request and the user has been logged in
 // reverse proxy to the application.
 elseif($user) {
+  if($proxy_allowed_users && !in_array(@$user['meta']['username'], $proxy_allowed_users, true)) {
+    http_response_code(403);
+    echo "User not allowed.";
+    exit;
+  }
+
   $result = proxy_forward(build_target_url(), $user);
   if(!$result) { http_response_code(502); echo "Bad gateway."; exit; }
   proxy_emit(...$result);

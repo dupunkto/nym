@@ -8,8 +8,19 @@
   }
 }
 
+(nym_only) {
+  request_header X-Nym-Allow {args[1]}
+  import nym {args[0]}
+}
+
 rss.dupunkto.org {
   import nym miniflux:3000
+}
+
+setup.dupunkto.org {
+  route {
+    import nym_only setup:80 alice,bob
+  }
 }
 
 nym.dupunkto.org {
